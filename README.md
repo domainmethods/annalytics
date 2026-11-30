@@ -411,7 +411,7 @@ gcloud scheduler jobs create http anna-lytics-lifecycle-sweep \
   --project "$GCP_PROJECT_ID"
 ```
 
-Two operational gotchas, both observed in practice:
+Three operational gotchas, all observed in practice:
 
 - `gcloud scheduler jobs create` (and `describe`) print the job config
   **including the `Authorization` header**. If that output landed anywhere
@@ -424,6 +424,16 @@ Two operational gotchas, both observed in practice:
   image predates this endpoint, every sweep returns 404. After creating the
   job, verify end-to-end: `gcloud scheduler jobs run <job>` and confirm a 200
   with sweep counts in the service logs.
+- **Scale-to-zero and idle billing:** Cloud Run deploys with
+  `--no-cpu-throttling` (instance-based billing) so Slack background work
+  completes after `ack()`, billing the container's entire lifetime including
+  its ~15-minute idle teardown window. A `*/10 * * * *` schedule pings faster
+  than that idle window, resetting the timer on every tick and keeping one
+  instance billed 24/7 even with zero Slack traffic (~$50/mo for 1 vCPU /
+  512 MiB in `us-west1`). For low-traffic or pilot deployments, pause or skip
+  this job to let the service scale to zero when idle, or widen the schedule
+  beyond ~15 minutes (for example, weekday business-hours hourly such as
+  `0 15-23 * * 1-5` UTC) so instances scale down between sweeps and overnight.
 
 Skipping this step keeps today's event-traffic-only behavior: escalation
 reminders and timeouts only fire when someone messages the bot. With the
@@ -537,7 +547,10 @@ if an implementation has not provided those artifacts.
 Bolt acknowledges Slack before query processing to meet Slack's three-second
 deadline. Both deployment paths use instance-based billing to keep CPU
 available after the acknowledgment while the instance is running. Cloud Run
-bills for CPU and memory over the instance's lifetime, including idle time.
+bills for CPU and memory over the instance's lifetime, including idle time;
+if you enable the optional lifecycle sweep scheduler above, use an interval
+longer than Cloud Run's ~15-minute idle window (or pause the job when usage
+is light) so the service can still scale to zero.
 [Cloud Run billing settings](https://cloud.google.com/run/docs/configuring/billing-settings)
 
 GitHub configuration for CI and optional deploy workflows:
